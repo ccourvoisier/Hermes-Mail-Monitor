@@ -1,0 +1,17 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.log
+*.tmp
+*.bak
+*.corrupt-*
+important-mails.json*
+dismissed*.json
+ui-config*.json
+.vscode/
+.idea/
+
+launch-custom.bat
