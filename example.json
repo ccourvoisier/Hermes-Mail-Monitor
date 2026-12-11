@@ -1,0 +1,66 @@
+{
+  "updated_at": "2026-12-09T10:35:12+01:00",
+  "mails": [
+    {
+      "id": "demo-1",
+      "priority": "urgent",
+      "sender": "Client fictif",
+      "subject": "Confirmation du planning",
+      "summary": "Le client attend une confirmation des ressources avant demain.",
+      "action": "Confirmer le staffing",
+      "received_at": "2026-12-08T16:42:00+01:00",
+      "url": null
+    },
+    {
+      "id": "demo-2",
+      "priority": "action",
+      "sender": "Équipe projet fictive",
+      "subject": "Risque sur le Go-Live",
+      "summary": "Un retard de livraison pourrait impacter le planning.",
+      "action": "Analyser le risque",
+      "received_at": "2026-12-08T14:15:00+01:00",
+      "url": null
+    },
+    {
+      "id": "demo-3",
+      "priority": "info",
+      "sender": "Direction fictive",
+      "subject": "Compte rendu de réunion",
+      "summary": "Le compte rendu est disponible.",
+      "action": "",
+      "received_at": "2026-12-08T12:00:00+01:00",
+      "url": null
+    },
+    {
+      "id": "demo-4",
+      "priority": "urgent",
+      "sender": "Finance fictive",
+      "subject": "Validation budget",
+      "summary": "Le client attend une confirmation des ressources avant demain.",
+      "action": "Confirmer le staffing",
+      "received_at": "2026-12-08T16:42:00+01:00",
+      "url": null
+    },
+    {
+      "id": "demo-5",
+      "priority": "action",
+      "sender": "Équipe projet fictive",
+      "subject": "Préparation du prochain comité",
+      "summary": "Un retard de livraison pourrait impacter le planning.",
+      "action": "Analyser le risque",
+      "received_at": "2026-12-08T14:15:00+01:00",
+      "url": null
+    },
+    {
+      "id": "demo-6",
+      "priority": "action",
+      "sender": "Équipe projet fictive",
+      "subject": "Confirmation des disponibilités",
+      "summary": "Un retard de livraison pourrait impacter le planning.",
+      "action": "Analyser le risque",
+      "received_at": "2026-12-08T14:15:00+01:00",
+      "url": null
+    }
+  ],
+  "hermes_checked_at": "2026-12-09T10:35:12+01:00"
+}
