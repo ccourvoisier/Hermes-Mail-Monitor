@@ -1,0 +1,7 @@
+{
+  "version": "5.1.0",
+  "protocol": 1,
+  "commit": "5c0d8552386929e348a731a55e0e5f0b7675ce56",
+  "monitor_blob": "be1a26bfb9712cf5598e7f002a31de41aacfadd3",
+  "notes": "Version visible dans le menu, vérification des mises à jour GitHub, installation sur confirmation et redémarrage avec les paramètres existants."
+}
