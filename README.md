@@ -2,7 +2,7 @@
 
 A lightweight Windows desktop dock for the important emails identified by an AI agent such as Hermes. Built with Python and PySide6 (Qt). The widget reads a local JSON file; it does not connect to your mailbox, call an LLM, or send mail data to a server. An external agent performs mailbox access and classification.
 
-## Features (V5)
+## Features (V5.1)
 
 - Hyper-compact 300 × 10 logical-pixel dock: urgent, action, information, and control status.
 - Hover to reveal the original 450 × 32 text strip, then move the mouse and hover again to reveal the detailed panel. Click a counter to filter; click H to pin/unpin the panel.
@@ -10,6 +10,7 @@ A lightweight Windows desktop dock for the important emails identified by an AI 
 - Drag along the top of the primary screen; position, mode and opacity are persisted.
 - Local dismissal of processed mails, details, Outlook links, and tray menu.
 - JSON re-read every 15 seconds; last successful Hermes check displayed separately from the local read time.
+- Version displayed in the dock/tray menus; optional automatic GitHub update checks and user-approved installation.
 
 ## Quick start (Windows)
 
@@ -120,9 +121,47 @@ Choose a threshold longer than your normal cron interval. Refresh rereads the fi
 
 To launch with Windows, open `shell:startup` via Win+R and add a shortcut to your configured launcher.
 
+
+## Updates (since 5.1.0)
+
+The dock and system tray context menus display the installed version, provide a manual update check, and offer installation of a newer published version. The app checks GitHub three seconds after startup and every six hours, without blocking the interface. An available version triggers a tray notification and remains available in the menu; installation requires explicit confirmation. No automatic check runs in demo mode.
+
+To disable automatic checks (manual checks remain available):
+
+```bat
+launch.bat --no-update-check
+```
+
+You can combine this with your usual arguments, for example:
+
+```bat
+launch.bat --file "C:\Hermes\data\important-mails.json" --stale-minutes 60 --no-update-check
+```
+
+### Upgrade once from V5.0 or earlier
+
+Older builds do not contain the updater. Exit the widget via its tray menu. If installed using Git, run `git pull --ff-only` from the application folder (resolve any local tracked changes first). If installed from a ZIP, download the latest repository ZIP and replace only `monitor.py` in your existing installation folder. Keep the existing launcher, virtual environment and mail data. Restart using your usual startup script; no change to the Hermes cron is required.
+
+### How the updater works
+
+- The app reads the public `version.json` manifest over HTTPS from the official repository. Version comparison is numeric; older or equal versions are not installed.
+- Before installation, it downloads the application from the immutable Git commit specified by the manifest, verifies the Git blob hash and the embedded version, and compiles the Python source to check syntax.
+- Git checkout: requires the official origin, branch `main`, and no local tracked changes. Fetches from the official repository and fast-forwards to the published source commit only; no reset, force or stash.
+- ZIP installation: atomically replaces only `monitor.py` and keeps a local `monitor.py.<previous-version>.bak`. The current protocol supports single-file application updates without dependency changes. Launch scripts, `.venv`, JSON, dismissed IDs, and UI settings are not replaced.
+- On successful installation the app restarts using its existing command-line arguments and working directory. If automatic restart fails, close and start it normally. If an updated ZIP build fails to start, exit the widget and restore the backup as `monitor.py`.
+- Network failures do not interrupt mail monitoring. A manual check displays errors. No email contents, local file paths, or credentials are sent to GitHub by the updater; GitHub receives ordinary HTTPS request metadata such as IP address and user-agent.
+- A Git clone remains consistent with the published source commit (the subsequent manifest-only commit may not yet be present locally). Local changes are not silently discarded.
+
+### Maintainer publication process
+
+For a compatible update, bump `APP_VERSION` in `monitor.py`, test and commit the source first. Publish `version.json` last, using the immutable source commit SHA and the Git blob SHA of `monitor.py` from that commit (e.g. `git rev-parse <commit>:monitor.py`). Set `version` to the exact same three-part numeric version, update `notes` and keep `protocol: 1` for compatible single-file builds. Do not publish protocol 1 for releases requiring new application modules or Python dependencies; those require a manual upgrade or an expanded updater protocol. The app trusts the official repository and HTTPS; the blob check is an integrity check, not an independent digital signature.
+
+The updater has not yet been exercised end-to-end on Windows.
+
 ## Files
 
-- `monitor.py`: PySide6 application (V5, original code).
+- `monitor.py`: PySide6 application and update client.
+- `version.json`: published-version manifest.
 - `install.bat`, `launch.bat`, `demo.bat`: Windows launchers.
 - `requirements.txt`: dependencies.
 - `example.json`: fictional demo data.
