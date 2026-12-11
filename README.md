@@ -2,9 +2,9 @@
 
 A lightweight Windows desktop dock for the important emails identified by an AI agent such as Hermes. Built with Python and PySide6 (Qt). The widget reads a local JSON file; it does not connect to your mailbox, call an LLM, or send mail data to a server. An external agent performs mailbox access and classification.
 
-## Features (V5.1)
+## Features (V5.2)
 
-- Hyper-compact 300 × 10 logical-pixel dock: urgent, action, information, and control status.
+- Hyper-compact dock (300 × 10 logical pixels by default, configurable): urgent, action, information, and control status.
 - Hover to reveal the original 450 × 32 text strip, then move the mouse and hover again to reveal the detailed panel. Click a counter to filter; click H to pin/unpin the panel.
 - Original text-strip and permanent-panel modes remain available in the context menu.
 - Drag along the top of the primary screen; position, mode and opacity are persisted.
@@ -121,6 +121,12 @@ Choose a threshold longer than your normal cron interval. Refresh rereads the fi
 
 To launch with Windows, open `shell:startup` via Win+R and add a shortcut to your configured launcher.
 
+
+## Hyper-compact dimensions (since 5.2.0)
+
+Right-click the dock or the system tray icon, select **Dimensions du mode hyper réduit…**, and set the width (100–1200 logical px) and height (4–30 logical px). The preview updates as you change the values (width scaled to one third). Click **Appliquer** to save and apply, **Annuler** to discard changes, or **Par défaut** followed by **Appliquer** to restore 300 × 10.
+
+The preference is saved locally in the existing UI configuration (`micro_width`, `micro_height`). The configured dimensions are used whenever the miniature is visible, limited to available screen geometry. The text strip, expanded panel, dock position and four equal color segments are otherwise unchanged. Windows display scaling may affect physical pixel sizes.
 
 ## Updates (since 5.1.0)
 
