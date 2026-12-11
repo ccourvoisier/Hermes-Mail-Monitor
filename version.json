@@ -1,7 +1,7 @@
 {
-  "version": "5.1.0",
+  "version": "5.2.0",
   "protocol": 1,
-  "commit": "5c0d8552386929e348a731a55e0e5f0b7675ce56",
-  "monitor_blob": "be1a26bfb9712cf5598e7f002a31de41aacfadd3",
-  "notes": "Version visible dans le menu, vérification des mises à jour GitHub, installation sur confirmation et redémarrage avec les paramètres existants."
+  "commit": "6e63ad7c7cc2727e7fd4df00261ddacfc57596e4",
+  "monitor_blob": "34c6905d92fbc2b36c1adbd1dc858f1a8b0d8632",
+  "notes": "Dimensions du mode hyper réduit réglables dans le menu : largeur 100–1200 px, hauteur 4–30 px, aperçu interactif, mémorisation et restauration des dimensions par défaut."
 }
