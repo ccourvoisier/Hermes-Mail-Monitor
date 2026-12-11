@@ -3,6 +3,13 @@ import argparse
 import json
 import os
 import sys
+import hashlib
+import queue
+import re
+import subprocess
+import tempfile
+import threading
+from urllib.request import Request, urlopen
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -11,7 +18,120 @@ from PySide6.QtCore import Qt, QTimer, QSize, QPoint, QUrl, QVariantAnimation, Q
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap, QAction, QCursor, QPainterPath, QLinearGradient, QBrush
 from PySide6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QPushButton,
     QToolButton, QHBoxLayout, QVBoxLayout, QScrollArea, QSizePolicy, QMenu,
-    QSystemTrayIcon, QGraphicsDropShadowEffect, QSlider, QWidgetAction)
+    QSystemTrayIcon, QGraphicsDropShadowEffect, QSlider, QWidgetAction, QMessageBox)
+
+APP_VERSION = '5.1.0'
+UPDATE_REPO = 'https://github.com/ccourvoisier/Hermes-Mail-Monitor'
+UPDATE_RAW = 'https://raw.githubusercontent.com/ccourvoisier/Hermes-Mail-Monitor/'
+UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000
+
+
+def version_tuple(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}', value):
+        raise ValueError('Version invalide')
+    return tuple(map(int, value.split('.')))
+
+
+def download(url, limit):
+    request = Request(url, headers={'User-Agent': 'Hermes-Mail-Monitor/'+APP_VERSION,
+                                   'Cache-Control': 'no-cache'})
+    with urlopen(request, timeout=15) as response:
+        if not response.geturl().startswith(UPDATE_RAW):
+            raise ValueError('Redirection de mise à jour non autorisée')
+        data = response.read(limit+1)
+    if len(data) > limit:
+        raise ValueError('Fichier de mise à jour trop volumineux')
+    return data
+
+
+def git_blob_id(data):
+    return hashlib.sha1(('blob %d\0' % len(data)).encode('ascii')+data).hexdigest()
+
+
+def latest_version():
+    manifest = json.loads(download(UPDATE_RAW+'main/version.json', 16384))
+    if not isinstance(manifest, dict):
+        raise ValueError('Manifeste invalide')
+    version_tuple(manifest.get('version'))
+    if manifest.get('protocol') != 1:
+        raise ValueError('Cette version nécessite une mise à jour manuelle depuis GitHub.')
+    for key in ('commit', 'monitor_blob'):
+        if not isinstance(manifest.get(key), str) or not re.fullmatch(r'[a-f0-9]{40}', manifest[key]):
+            raise ValueError('Référence Git invalide')
+    if not isinstance(manifest.get('notes', ''), str):
+        raise ValueError('Notes de version invalides')
+    return manifest
+
+
+def git_command(directory, *args):
+    env = os.environ.copy()
+    env['GIT_TERMINAL_PROMPT'] = '0'
+    process = subprocess.run(['git', '-C', str(directory), *args], env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors='replace',
+        timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if process.returncode:
+        raise RuntimeError('Git : '+(process.stderr.strip() or process.stdout.strip() or 'échec'))
+    return process.stdout.strip()
+
+
+def atomic_bytes(path, data):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name+'.',
+                                         suffix='.tmp', delete=False) as f:
+            tmp = Path(f.name)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+
+
+def install_update(manifest, original_bytes):
+    path = Path(__file__).resolve()
+    directory = path.parent
+    if version_tuple(manifest['version']) <= version_tuple(APP_VERSION):
+        raise ValueError('La version proposée n’est pas plus récente.')
+    data = download(UPDATE_RAW+manifest['commit']+'/monitor.py', 2*1024*1024)
+    if git_blob_id(data) != manifest['monitor_blob']:
+        raise ValueError('Empreinte Git du fichier incorrecte ; installation annulée.')
+    compile(data, str(path), 'exec')
+    match = re.search(rb"(?m)^APP_VERSION = ['\"]([^'\"]+)['\"]\s*$", data)
+    if not match or match.group(1).decode('ascii') != manifest['version']:
+        raise ValueError('Le numéro de version téléchargé ne correspond pas au manifeste.')
+    if path.read_bytes() != original_bytes:
+        raise ValueError('Le fichier local a changé depuis le démarrage. Redémarrez avant de réessayer.')
+    if (directory/'.git').exists():
+        # Keep a real checkout consistent and never discard local tracked edits.
+        if git_command(directory, 'status', '--porcelain', '--untracked-files=no'):
+            raise RuntimeError('Des fichiers Git suivis ont été modifiés localement. '
+                               'Enregistrez vos changements avant la mise à jour.')
+        if git_command(directory, 'branch', '--show-current') != 'main':
+            raise RuntimeError('Placez-vous sur la branche main avant la mise à jour.')
+        origin = git_command(directory, 'remote', 'get-url', 'origin').rstrip('/')
+        if origin not in (UPDATE_REPO, UPDATE_REPO+'.git',
+                          'git@github.com:ccourvoisier/Hermes-Mail-Monitor.git',
+                          'ssh://git@github.com/ccourvoisier/Hermes-Mail-Monitor.git'):
+            raise RuntimeError('Le dépôt Git local ne correspond pas au dépôt officiel.')
+        git_command(directory, 'fetch', '--no-tags', UPDATE_REPO+'.git', 'main')
+        git_command(directory, 'merge-base', '--is-ancestor', manifest['commit'], 'FETCH_HEAD')
+        git_command(directory, 'merge-base', '--is-ancestor', 'HEAD', manifest['commit'])
+        if git_command(directory, 'status', '--porcelain', '--untracked-files=no'):
+            raise RuntimeError('Le dépôt a été modifié pendant le téléchargement.')
+        git_command(directory, 'merge', '--ff-only', manifest['commit'])
+        # Compare Git blob rather than disk bytes, as Windows may check out CRLF.
+        if git_command(directory, 'rev-parse', 'HEAD:monitor.py') != manifest['monitor_blob']:
+            raise RuntimeError('La version Git installée ne correspond pas au manifeste.')
+    else:
+        # ZIP installation: only the application code is managed by protocol 1.
+        # Preserve launchers, .venv, JSON data and local settings.
+        backup = directory / ('monitor.py.'+APP_VERSION+'.bak')
+        if not backup.exists():
+            atomic_bytes(backup, original_bytes)
+        atomic_bytes(path, data)
+
 
 ROOT = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'HermesMailMonitor'
 PRIORITIES = {'urgent': ('Urgent', '#fb8188'), 'action': ('À traiter', '#efbe78'), 'info': ('Info', '#8caee9')}
@@ -283,7 +403,12 @@ class Monitor(QWidget):
         self.problem = None
         self.last_read = None
         self.tray = None
-        self.setWindowTitle('Hermes Hover Bar' + (' — Démo' if args.demo else ''))
+        self.update_queue = queue.Queue()
+        self.update_busy = False
+        self.update_candidate = None
+        self.update_notified = None
+        self.update_original = Path(__file__).resolve().read_bytes()
+        self.setWindowTitle('Hermes Hover Bar '+APP_VERSION + (' — Démo' if args.demo else ''))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
@@ -343,13 +468,19 @@ class Monitor(QWidget):
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(15000)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(self.windowIcon(), self)
-            menu = QMenu(); menu.addAction('Afficher / masquer', self.toggle_visibility); menu.addAction('Actualiser', lambda: self.refresh(True)); self.add_mode_menu(menu); menu.addSeparator(); menu.addAction('Quitter', self.quit_app)
+            menu = QMenu(); menu.addAction('Afficher / masquer', self.toggle_visibility); menu.addAction('Actualiser', lambda: self.refresh(True)); self.add_mode_menu(menu); menu.addSeparator(); self.add_update_menu(menu); menu.addSeparator(); menu.addAction('Quitter', self.quit_app)
             menu.aboutToShow.connect(lambda: setattr(self, 'menu_active', True)); menu.aboutToHide.connect(lambda: setattr(self, 'menu_active', False))
             self.tray_menu = menu
             self.tray.setContextMenu(menu); self.tray.activated.connect(self.tray_activated); self.tray.show()
+            self.tray.messageClicked.connect(self.offer_update)
         self.refresh(True)
         self.render()
         QApplication.instance().primaryScreenChanged.connect(lambda _: self.anchor())
+        self.update_poll = QTimer(self); self.update_poll.timeout.connect(self.process_updates); self.update_poll.start(250)
+        self.update_timer = QTimer(self); self.update_timer.timeout.connect(self.check_updates)
+        if not args.demo and not args.no_update_check:
+            self.update_timer.start(UPDATE_INTERVAL_MS)
+            QTimer.singleShot(3000, self.check_updates)
 
     def anchor(self):
         screen = QApplication.primaryScreen()
@@ -600,7 +731,109 @@ class Monitor(QWidget):
             self.list_layout.addWidget(MailCard(m, m['id'] in self.expanded, self.toggle_details, self.dismiss))
         QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(previous))
         self.render_status()
-        if self.tray: self.tray.setToolTip(f'Hermes · {len(mails)} mail(s)')
+        if self.tray: self.tray.setToolTip(f'Hermes v{APP_VERSION} · {len(mails)} mail(s)')
+
+    def add_update_menu(self, menu):
+        version_label = menu.addAction('Hermes Mail Monitor v'+APP_VERSION)
+        version_label.setEnabled(False)
+        check = menu.addAction('Rechercher une mise à jour', lambda: self.check_updates(True))
+        install = menu.addAction('Installer la mise à jour…', self.offer_update)
+        def sync():
+            check.setEnabled(not self.update_busy)
+            install.setEnabled(not self.update_busy and self.update_candidate is not None)
+            install.setText('Installer v'+self.update_candidate['version']+'…'
+                            if self.update_candidate else 'Aucune mise à jour détectée')
+        sync()
+        menu.aboutToShow.connect(sync)
+
+    def update_worker(self, operation, manual=False, candidate=None):
+        try:
+            if operation == 'check':
+                result = latest_version()
+            else:
+                install_update(candidate, self.update_original)
+                result = candidate
+            self.update_queue.put((operation, manual, result, None))
+        except Exception as exc:
+            self.update_queue.put((operation, manual, None, str(exc)))
+
+    def check_updates(self, manual=False):
+        if self.update_busy:
+            return
+        self.update_busy = True
+        threading.Thread(target=self.update_worker, args=('check', manual), daemon=True).start()
+
+    def update_message(self, title, message, warning=False):
+        previous = self.menu_active
+        self.menu_active = True
+        try:
+            if warning: QMessageBox.warning(self, title, message)
+            else: QMessageBox.information(self, title, message)
+        finally:
+            self.menu_active = previous
+
+    def offer_update(self):
+        if self.update_busy or self.update_candidate is None:
+            return
+        candidate = self.update_candidate.copy()
+        previous = self.menu_active
+        self.menu_active = True
+        try:
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle('Mise à jour Hermes Mail Monitor')
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setText('Version installée : '+APP_VERSION+'\nNouvelle version : '+candidate['version'])
+            dialog.setInformativeText(candidate.get('notes', '')[:2000]+
+                '\n\nInstaller et redémarrer le widget ? Vos mails, paramètres et environnement Python seront conservés.')
+            dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            dialog.setDefaultButton(QMessageBox.StandardButton.No)
+            dialog.button(QMessageBox.StandardButton.Yes).setText('Installer')
+            dialog.button(QMessageBox.StandardButton.No).setText('Plus tard')
+            accepted = dialog.exec() == QMessageBox.StandardButton.Yes
+        finally:
+            self.menu_active = previous
+        if accepted:
+            self.installing_update = True
+            self.update_busy = True
+            if self.tray: self.tray.showMessage('Hermes Mail Monitor', 'Téléchargement de la mise à jour…')
+            # Do not terminate an accepted update while files are being replaced.
+            threading.Thread(target=self.update_worker, args=('install', True, candidate)).start()
+
+    def process_updates(self):
+        try:
+            operation, manual, result, error = self.update_queue.get_nowait()
+        except queue.Empty:
+            return
+        self.update_busy = False
+        self.installing_update = False
+        if error:
+            if manual:
+                self.update_message('Mise à jour impossible', error, True)
+            return
+        if operation == 'check':
+            if version_tuple(result['version']) > version_tuple(APP_VERSION):
+                self.update_candidate = result
+                if manual or not self.tray:
+                    self.offer_update()
+                elif self.update_notified != result['version']:
+                    self.update_notified = result['version']
+                    self.tray.showMessage('Hermes Mail Monitor',
+                        'Version '+result['version']+' disponible. Cliquez pour installer.',
+                        QSystemTrayIcon.MessageIcon.Information, 10000)
+            else:
+                self.update_candidate = None
+                if manual: self.update_message('Hermes Mail Monitor', 'La version '+APP_VERSION+' est à jour.')
+        else:
+            self.update_candidate = None
+            self.save_config()
+            try:
+                subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]],
+                                 cwd=str(Path.cwd()), close_fds=True)
+            except OSError as exc:
+                self.update_message('Mise à jour installée',
+                    'Redémarrage automatique impossible. Quittez puis relancez le widget.\n'+str(exc), True)
+                return
+            self.quit_app()
 
     def add_mode_menu(self, menu):
         modes = menu.addMenu('Mode d’affichage')
@@ -621,7 +854,7 @@ class Monitor(QWidget):
         l.addWidget(label('Opacité', 'muted')); slider = QSlider(Qt.Orientation.Horizontal); slider.setRange(70,100); slider.setValue(round(self.windowOpacity()*100)); slider.setMinimumWidth(100)
         slider.valueChanged.connect(lambda value: self.setWindowOpacity(value/100)); l.addWidget(slider)
         action = QWidgetAction(menu); action.setDefaultWidget(container); menu.addAction(action)
-        menu.addSeparator(); menu.addAction('Masquer', self.hide_to_tray); menu.addAction('Quitter', self.quit_app)
+        menu.addSeparator(); self.add_update_menu(menu); menu.addSeparator(); menu.addAction('Masquer', self.hide_to_tray); menu.addAction('Quitter', self.quit_app)
         try: menu.exec(pos if isinstance(pos, QPoint) else self.menu_btn.mapToGlobal(QPoint(0,self.menu_btn.height())))
         finally: self.menu_active = False; self.save_config()
 
@@ -646,13 +879,18 @@ class Monitor(QWidget):
         else: event.accept(); self.quit_app()
 
     def quit_app(self):
+        if self.update_busy and getattr(self, 'installing_update', False):
+            self.update_message('Hermes Mail Monitor', 'Une installation est en cours. Réessayez après sa fin.')
+            return
         self.save_config()
         if self.tray: self.tray.hide()
         QApplication.instance().quit()
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Hermes Hover Bar V5')
+    parser = argparse.ArgumentParser(description='Hermes Hover Bar '+APP_VERSION)
+    parser.add_argument('--version', action='version', version=APP_VERSION)
+    parser.add_argument('--no-update-check', action='store_true', help='Disable automatic GitHub checks')
     parser.add_argument('--file', type=Path, default=ROOT / 'important-mails.json')
     parser.add_argument('--demo', action='store_true')
     parser.add_argument('--stale-minutes', type=int, default=0, help='Optional maximum age of last Hermes check (0 disables)')
