@@ -18,9 +18,9 @@ from PySide6.QtCore import Qt, QTimer, QSize, QPoint, QUrl, QVariantAnimation, Q
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPen, QPixmap, QAction, QCursor, QPainterPath, QLinearGradient, QBrush
 from PySide6.QtWidgets import (QApplication, QWidget, QFrame, QLabel, QPushButton,
     QToolButton, QHBoxLayout, QVBoxLayout, QScrollArea, QSizePolicy, QMenu,
-    QSystemTrayIcon, QGraphicsDropShadowEffect, QSlider, QWidgetAction, QMessageBox)
+    QSystemTrayIcon, QGraphicsDropShadowEffect, QSlider, QWidgetAction, QMessageBox, QDialog, QDialogButtonBox, QSpinBox, QFormLayout)
 
-APP_VERSION = '5.1.0'
+APP_VERSION = '5.2.0'
 UPDATE_REPO = 'https://github.com/ccourvoisier/Hermes-Mail-Monitor'
 UPDATE_RAW = 'https://raw.githubusercontent.com/ccourvoisier/Hermes-Mail-Monitor/'
 UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000
@@ -349,7 +349,8 @@ class MicroStrip(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(0, 0, self.width(), self.height())
         outline = QPainterPath()
-        outline.addRoundedRect(r, 4, 4)
+        radius = min(4.0, self.height()/2, self.width()/2)
+        outline.addRoundedRect(r, radius, radius)
         p.setClipPath(outline)
         for i, value in enumerate(self.colors):
             c = QColor(value)
@@ -370,6 +371,14 @@ class Monitor(QWidget):
     FULL_H = 500
     MICRO_W = 300
     MICRO_H = 10
+    MICRO_W_RANGE = (100, 1200)
+    MICRO_H_RANGE = (4, 30)
+
+    @staticmethod
+    def bounded_dimension(value, default, limits):
+        if isinstance(value, bool) or not isinstance(value, int):
+            value = default
+        return max(limits[0], min(limits[1], value))
 
     def __init__(self, args):
         super().__init__()
@@ -381,6 +390,8 @@ class Monitor(QWidget):
         self.dismissed = {x for x in old if isinstance(x, str)} if isinstance(old, list) else set()
         cfg = read_json(self.config_path, {})
         self.cfg = cfg if isinstance(cfg, dict) else {}
+        self.micro_width = self.bounded_dimension(self.cfg.get('micro_width'), self.MICRO_W, self.MICRO_W_RANGE)
+        self.micro_height = self.bounded_dimension(self.cfg.get('micro_height'), self.MICRO_H, self.MICRO_H_RANGE)
         self.mode = self.cfg.get('mode', 'hyper')
         if self.mode not in ('hyper', 'normal', 'panel'): self.mode = 'hyper'
         self.pinned = self.mode == 'panel'
@@ -468,7 +479,7 @@ class Monitor(QWidget):
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh); self.timer.start(15000)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(self.windowIcon(), self)
-            menu = QMenu(); menu.addAction('Afficher / masquer', self.toggle_visibility); menu.addAction('Actualiser', lambda: self.refresh(True)); self.add_mode_menu(menu); menu.addSeparator(); self.add_update_menu(menu); menu.addSeparator(); menu.addAction('Quitter', self.quit_app)
+            menu = QMenu(); menu.addAction('Afficher / masquer', self.toggle_visibility); menu.addAction('Actualiser', lambda: self.refresh(True)); self.add_mode_menu(menu); menu.addAction('Dimensions du mode hyper réduit…', self.edit_micro_size); menu.addSeparator(); self.add_update_menu(menu); menu.addSeparator(); menu.addAction('Quitter', self.quit_app)
             menu.aboutToShow.connect(lambda: setattr(self, 'menu_active', True)); menu.aboutToHide.connect(lambda: setattr(self, 'menu_active', False))
             self.tray_menu = menu
             self.tray.setContextMenu(menu); self.tray.activated.connect(self.tray_activated); self.tray.show()
@@ -491,9 +502,11 @@ class Monitor(QWidget):
         self.full_height = min(self.FULL_H, max(self.BAR_H, r.height()-4))
         self.strip.setGeometry(0, 0, self.bar_width, self.BAR_H)
         self.panel.setGeometry(0, self.PANEL_Y, self.bar_width, max(1, self.full_height-self.PANEL_Y))
-        width = min(self.MICRO_W, r.width()) if self.micro else self.bar_width
-        height = self.MICRO_H if self.micro else (self.full_height if self.opened else self.BAR_H)
-        self.mini.setGeometry(0, 0, width, self.MICRO_H)
+        mini_w = min(self.micro_width, r.width())
+        mini_h = min(self.micro_height, r.height())
+        width = mini_w if self.micro else self.bar_width
+        height = mini_h if self.micro else (self.full_height if self.opened else self.BAR_H)
+        self.mini.setGeometry(0, 0, mini_w, mini_h)
         self.mini.setVisible(self.micro)
         self.strip.setVisible(not self.micro)
         self.panel.setVisible(self.opened and not self.micro)
@@ -837,11 +850,16 @@ class Monitor(QWidget):
 
     def add_mode_menu(self, menu):
         modes = menu.addMenu('Mode d’affichage')
-        for key, title in [('hyper', 'Hyper réduit (300 × 10)'), ('normal', 'Bandeau texte (V4)'), ('panel', 'Panneau permanent')]:
+        for key, title in [('hyper', 'Hyper réduit'), ('normal', 'Bandeau texte (V4)'), ('panel', 'Panneau permanent')]:
             action = modes.addAction(title)
             action.setCheckable(True); action.setChecked(self.mode == key)
             action.triggered.connect(lambda checked=False, k=key: self.set_mode(k))
             modes.aboutToShow.connect(lambda a=action, k=key: a.setChecked(self.mode == k))
+            if key == 'hyper':
+                def sync_size(a=action):
+                    a.setText(f'Hyper réduit ({self.micro_width} × {self.micro_height})')
+                sync_size()
+                modes.aboutToShow.connect(sync_size)
 
     def show_menu(self, pos=None):
         self.menu_active = True
@@ -850,6 +868,7 @@ class Monitor(QWidget):
         menu.addAction('Actualiser le fichier', lambda: self.refresh(True))
         self.add_mode_menu(menu)
         menu.addAction('Recentrer', self.recenter)
+        menu.addAction('Dimensions du mode hyper réduit…', self.edit_micro_size)
         container = QWidget(); l = QHBoxLayout(container); l.setContentsMargins(12,4,12,4)
         l.addWidget(label('Opacité', 'muted')); slider = QSlider(Qt.Orientation.Horizontal); slider.setRange(70,100); slider.setValue(round(self.windowOpacity()*100)); slider.setMinimumWidth(100)
         slider.valueChanged.connect(lambda value: self.setWindowOpacity(value/100)); l.addWidget(slider)
@@ -858,8 +877,82 @@ class Monitor(QWidget):
         try: menu.exec(pos if isinstance(pos, QPoint) else self.menu_btn.mapToGlobal(QPoint(0,self.menu_btn.height())))
         finally: self.menu_active = False; self.save_config()
 
+    def edit_micro_size(self):
+        previous = self.menu_active
+        self.menu_active = True
+        try:
+            dialog = QDialog(self)
+            dialog.setWindowTitle('Dimensions du mode hyper réduit')
+            dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+            dialog.setStyleSheet(STYLE + """
+                QDialog { background: #171d26; }
+                QSpinBox { background: #202834; border: 1px solid #435063;
+                           border-radius: 6px; padding: 5px; }
+                """)
+            layout = QVBoxLayout(dialog)
+            layout.setContentsMargins(16, 16, 16, 16)
+            layout.setSpacing(12)
+            layout.addWidget(label('Dimensions du bandeau', 'brand'))
+            layout.addWidget(label('Seul le mode hyper réduit est modifié.', 'muted', True))
+            form = QFormLayout()
+            width = QSpinBox(dialog)
+            width.setRange(*self.MICRO_W_RANGE)
+            width.setSuffix(' px')
+            width.setValue(self.micro_width)
+            height = QSpinBox(dialog)
+            height.setRange(*self.MICRO_H_RANGE)
+            height.setSuffix(' px')
+            height.setValue(self.micro_height)
+            form.addRow('Largeur', width)
+            form.addRow('Hauteur', height)
+            layout.addLayout(form)
+
+            preview_label = label('Aperçu (largeur à 1/3, hauteur réelle)', 'muted')
+            layout.addWidget(preview_label)
+            preview = MicroStrip(dialog)
+            preview.setCursor(Qt.CursorShape.ArrowCursor)
+            preview.set_colors(list(self.mini.colors))
+            preview_area = QFrame(dialog)
+            preview_area.setObjectName('empty')
+            preview_area.setMinimumSize(420, 58)
+            preview_layout = QVBoxLayout(preview_area)
+            preview_layout.setContentsMargins(8, 8, 8, 8)
+            preview_layout.addWidget(preview, 0, Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(preview_area)
+            def refresh_preview():
+                preview.setFixedSize(max(1, round(width.value()/3)), height.value())
+                preview.setToolTip(f'{width.value()} × {height.value()} px')
+            width.valueChanged.connect(refresh_preview)
+            height.valueChanged.connect(refresh_preview)
+            refresh_preview()
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
+                                       QDialogButtonBox.StandardButton.Cancel |
+                                       QDialogButtonBox.StandardButton.RestoreDefaults)
+            buttons.button(QDialogButtonBox.StandardButton.Ok).setText('Appliquer')
+            buttons.button(QDialogButtonBox.StandardButton.Cancel).setText('Annuler')
+            reset = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
+            reset.setText('Par défaut')
+            def reset_dimensions():
+                width.setValue(self.MICRO_W)
+                height.setValue(self.MICRO_H)
+            reset.clicked.connect(reset_dimensions)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.micro_width = width.value()
+                self.micro_height = height.value()
+                if self.micro:
+                    self.anchor()
+                else:
+                    # Do not resize or interrupt either existing non-miniature mode.
+                    self.mini.resize(self.micro_width, self.micro_height)
+                self.save_config()
+        finally:
+            self.menu_active = previous
+
     def save_config(self):
-        try: write_json(self.config_path, {'opacity': self.windowOpacity(), 'mode': self.mode, 'dock_fraction': self.dock_fraction})
+        try: write_json(self.config_path, {'opacity': self.windowOpacity(), 'mode': self.mode, 'dock_fraction': self.dock_fraction, 'micro_width': self.micro_width, 'micro_height': self.micro_height})
         except OSError: pass
 
     def tray_activated(self, reason):
